@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>WhereIsTur — Broadcaster</title>
+  <link rel="stylesheet" href="/static/css/styles.css?v=11" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Auth Gate -->
+    <div id="tur-auth-screen" class="overlay-screen">
+      <div class="card">
+        <div class="brand-pill">
+          <span class="status-dot live"></span>
+          <span>Broadcaster Dashboard</span>
+        </div>
+        <h1>WhereIsTur</h1>
+        <p>Enter your broadcaster passcode to control live tracking.</p>
+        <form id="tur-auth-form">
+          <input
+            id="tur-secret-input"
+            class="input-field"
+            type="password"
+            placeholder="Broadcaster passcode"
+            autocomplete="current-password"
+            required
+          />
+          <button class="btn btn-primary" type="submit">Unlock Dashboard</button>
+          <div id="tur-auth-error" class="error-text"></div>
+        </form>
+      </div>
+    </div>
+
+    <!-- Apple Maps / Fallback Map -->
+    <div id="tur-map" class="map-container"></div>
+
+    <!-- Top-Left Always-Visible Live Viewer Count -->
+    <div id="tur-hud-left" class="hud-top-left hidden">
+      <div class="hud-pill" aria-live="polite">
+        <span>🔴</span>
+        <span id="tur-viewer-count">0</span>
+      </div>
+    </div>
+
+    <div id="tur-hud-right" class="hud-top-right hidden">
+      <button id="tur-recenter-btn" class="hud-btn" type="button">Center</button>
+    </div>
+
+    <!-- Real-Time Join Notification Toasts -->
+    <div id="toast-container" class="toast-container"></div>
+
+    <!-- Bottom Control & Activity Sheet -->
+    <div id="tur-sheet" class="tur-sheet hidden">
+      <div class="tracking-toggle-row">
+        <button id="btn-track-on" class="toggle-btn" type="button">[ON]</button>
+        <button id="btn-track-off" class="toggle-btn active-off" type="button">[OFF]</button>
+      </div>
+
+      <div class="tur-meta-row">
+        <span id="tur-status-text">Location sharing disabled</span>
+        <div class="meta-actions">
+          <button id="btn-owntracks-setup" class="sim-btn" type="button">iPhone Background</button>
+          <button id="btn-sim-drive" class="sim-btn" type="button">Demo Drive (VA)</button>
+        </div>
+      </div>
+
+      <div class="activity-grid">
+        <div class="activity-panel">
+          <h3>Viewer Notifications</h3>
+          <ul id="notifications-list" class="activity-list">
+            <li class="activity-empty">No viewers yet</li>
+          </ul>
+        </div>
+        <div class="activity-panel">
+          <h3>Recent Viewer Regions</h3>
+          <ul id="regions-list" class="activity-list">
+            <li class="activity-empty">None yet</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+
+    <!-- OwnTracks Background Setup Modal -->
+    <div id="owntracks-modal" class="overlay-screen hidden">
+      <div class="card modal-card-left">
+        <div class="brand-pill">
+          <span class="status-dot live"></span>
+          <span>Screen-Off Broadcasting (Free)</span>
+        </div>
+        <h1>OwnTracks Setup (iPhone)</h1>
+        <p class="modal-copy">
+          Broadcast GPS even when your iPhone screen is off or you switch apps — free App Store app, no Apple Developer fee.
+        </p>
+        <ol class="setup-steps">
+          <li>Install <strong>OwnTracks</strong> from the App Store and allow <strong>Always</strong> location access.</li>
+          <li>Tap below to auto-configure HTTP + Move mode, or paste the webhook URL manually into Settings → Connection → URL:</li>
+        </ol>
+        <input id="owntracks-url-input" class="input-field url-copy-input" type="text" readonly />
+        <div class="modal-btn-stack">
+          <a id="owntracks-deep-link" class="btn btn-primary" href="#">1-Tap Open in OwnTracks</a>
+          <a id="owntracks-download-link" class="btn btn-secondary" href="#">Download .otrc Config</a>
+          <button id="owntracks-copy-btn" class="btn btn-secondary" type="button">Copy Webhook URL</button>
+          <button id="owntracks-close-btn" class="btn btn-secondary" type="button">Done</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/js/map-adapter.js?v=11"></script>
+  <script src="/static/js/tur.js?v=11"></script>
+</body>
+</html>

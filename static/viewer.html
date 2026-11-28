@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>WhereIsTur</title>
+  <link rel="stylesheet" href="/static/css/styles.css?v=11" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Live Map -->
+    <div id="viewer-map" class="map-container hidden"></div>
+
+    <!-- Live HUD -->
+    <div id="viewer-hud-left" class="hud-top-left hidden">
+      <div class="hud-pill">
+        <span class="status-dot live"></span>
+        <span>WhereIsTur</span>
+      </div>
+    </div>
+    <div id="viewer-hud-right" class="hud-top-right hidden">
+      <button id="recenter-btn" class="hud-btn" type="button">Center on Tur</button>
+    </div>
+
+    <!-- Offline Screen -->
+    <div id="screen-offline" class="overlay-screen">
+      <div class="card">
+        <div class="brand-pill">
+          <span class="status-dot offline"></span>
+          <span>WhereIsTur</span>
+        </div>
+        <h1>Tur is currently offline.</h1>
+        <p>Live location is only shared when Tur chooses to go live. Check back soon.</p>
+      </div>
+    </div>
+
+    <!-- Location Permission Screen -->
+    <div id="screen-permission" class="overlay-screen overlay-preview hidden">
+      <div class="card">
+        <div class="brand-pill">
+          <span class="status-dot live"></span>
+          <span>Tur is Live</span>
+        </div>
+        <h1>Allow location access?</h1>
+        <p>WhereIsTur only shares Tur's live map with people currently in the same U.S. state.</p>
+        <p class="privacy-note">
+          🔒 Privacy first: Your GPS is used once to verify your state and city. Your exact coordinates are immediately deleted and never shown to Tur.
+        </p>
+        <button id="allow-location-btn" class="btn btn-primary" type="button">Allow Location &amp; Watch Live</button>
+        <div id="permission-error" class="error-text"></div>
+      </div>
+    </div>
+
+    <!-- Denied Screen -->
+    <div id="screen-denied" class="overlay-screen hidden">
+      <div class="card">
+        <div class="brand-pill">
+          <span class="status-dot offline"></span>
+          <span>Access Restricted</span>
+        </div>
+        <h1>Unable to View Live Map</h1>
+        <p id="denied-reason">You must be in the same U.S. state as Tur to view the live location.</p>
+        <button id="retry-btn" class="btn btn-secondary" type="button">Try Again</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/js/map-adapter.js?v=11"></script>
+  <script src="/static/js/viewer.js?v=11"></script>
+</body>
+</html>
