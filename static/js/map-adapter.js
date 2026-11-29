@@ -4,6 +4,19 @@
  * and falls back to an Apple-styled Leaflet map for local development.
  */
 class TurMapAdapter {
+  static MODES = [
+    { id: "day", label: "Day", shortLabel: "Day", icon: "☀️", appleType: "standard", appleScheme: "light", tileSource: "street" },
+    { id: "muted", label: "Muted", shortLabel: "Muted", icon: "◐", appleType: "mutedStandard", appleScheme: "light", tileSource: "street" },
+    { id: "night", label: "Night", shortLabel: "Night", icon: "🌙", appleType: "standard", appleScheme: "dark", tileSource: "street" },
+    { id: "satellite", label: "Satellite", shortLabel: "Sat", icon: "🛰️", appleType: "hybrid", appleScheme: null, tileSource: "satellite" },
+  ];
+
+  static STORAGE_KEY = "whereistur_map_mode";
+
+  static _getModeSpec(modeId) {
+    return TurMapAdapter.MODES.find((m) => m.id === modeId) || TurMapAdapter.MODES[0];
+  }
+
   constructor(containerId) {
     this.containerId = containerId;
     this.provider = null; // "apple_mapkit" | "fallback"
@@ -25,6 +38,21 @@ class TurMapAdapter {
     this.isZooming = false;
     this.renderedHeading = 0;
     this.animFrameId = null;
+    this.baseTileLayer = null;
+    this.labelTileLayer = null;
+    this.tileSourceKey = null;
+    this.modeControls = [];
+    this.mapMode = this._loadSavedMode();
+  }
+
+  _loadSavedMode() {
+    try {
+      const saved = localStorage.getItem(TurMapAdapter.STORAGE_KEY);
+      if (saved && TurMapAdapter.MODES.some((m) => m.id === saved)) {
+        return saved;
+      }
+    } catch {}
+    return "day";
   }
 
   async init() {
@@ -125,12 +153,16 @@ class TurMapAdapter {
     });
 
     const container = document.getElementById(this.containerId);
+    const spec = TurMapAdapter._getModeSpec(this.mapMode);
+    this.provider = "apple_mapkit";
     this.map = new mapkit.Map(container, {
-      colorScheme: mapkit.Map.ColorSchemes.Dark,
+      mapType: spec.appleType,
+      colorScheme: spec.appleScheme || mapkit.Map.ColorSchemes.Light,
       showsCompass: mapkit.FeatureVisibility.Adaptive,
       showsScale: mapkit.FeatureVisibility.Hidden,
       showsUserLocation: false,
     });
+    this._applyMapMode();
 
     this.map.addEventListener("region-change-start", () => {
       // Allow manual pan without snapping until user taps Re-center
@@ -141,14 +173,13 @@ class TurMapAdapter {
     this._loadStylesheet("https://unpkg.com/leaflet@1.9.4/dist/leaflet.css");
     await this._loadScript("https://unpkg.com/leaflet@1.9.4/dist/leaflet.js");
 
+    this.provider = "fallback";
     this.map = L.map(this.containerId, {
       zoomControl: false,
       attributionControl: false,
     }).setView([39.0438, -77.4874], 13);
 
-    L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}", {
-      maxZoom: 19,
-    }).addTo(this.map);
+    this._applyMapMode();
 
     this.map.on("dragstart", () => {
       this.followMode = false;
@@ -161,6 +192,139 @@ class TurMapAdapter {
     this.map.on("zoomend", () => {
       this.isZooming = false;
     });
+  }
+
+  setMapMode(modeId) {
+    const spec = TurMapAdapter._getModeSpec(modeId);
+    this.mapMode = spec.id;
+    try {
+      localStorage.setItem(TurMapAdapter.STORAGE_KEY, spec.id);
+    } catch {}
+    this._applyMapMode();
+    this._syncModeControls();
+  }
+
+  _applyMapMode() {
+    const spec = TurMapAdapter._getModeSpec(this.mapMode);
+    const container = document.getElementById(this.containerId);
+    if (container) {
+      for (const mode of TurMapAdapter.MODES) {
+        container.classList.toggle(`map-mode-${mode.id}`, mode.id === spec.id);
+      }
+    }
+
+    if (!this.map) return;
+
+    if (this.provider === "apple_mapkit") {
+      this.map.mapType = spec.appleType;
+      if (spec.appleScheme) {
+        this.map.colorScheme = spec.appleScheme;
+      }
+      return;
+    }
+
+    if (this.provider === "fallback" || typeof L !== "undefined") {
+      if (this.tileSourceKey === spec.tileSource && this.baseTileLayer) {
+        return;
+      }
+      if (this.baseTileLayer) {
+        this.map.removeLayer(this.baseTileLayer);
+        this.baseTileLayer = null;
+      }
+      if (this.labelTileLayer) {
+        this.map.removeLayer(this.labelTileLayer);
+        this.labelTileLayer = null;
+      }
+
+      if (spec.tileSource === "satellite") {
+        this.baseTileLayer = L.tileLayer(
+          "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+          { maxZoom: 19, maxNativeZoom: 18 }
+        ).addTo(this.map);
+        this.labelTileLayer = L.tileLayer(
+          "https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}",
+          { maxZoom: 19, maxNativeZoom: 16 }
+        ).addTo(this.map);
+      } else {
+        this.baseTileLayer = L.tileLayer(
+          "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}",
+          { maxZoom: 19 }
+        ).addTo(this.map);
+      }
+      this.tileSourceKey = spec.tileSource;
+    }
+  }
+
+  mountModeControl(container) {
+    if (!container) return;
+    container.innerHTML = "";
+
+    const trigger = document.createElement("button");
+    trigger.type = "button";
+    trigger.className = "hud-btn map-mode-trigger";
+    trigger.setAttribute("aria-haspopup", "true");
+    trigger.setAttribute("aria-expanded", "false");
+
+    const menu = document.createElement("div");
+    menu.className = "map-mode-menu hidden";
+    menu.setAttribute("role", "menu");
+
+    const optionButtons = TurMapAdapter.MODES.map((mode) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "map-mode-option";
+      btn.setAttribute("role", "menuitemradio");
+      btn.dataset.mode = mode.id;
+      btn.innerHTML = `<span class="map-mode-opt-left"><span>${mode.icon}</span><span>${mode.label}</span></span><span class="map-mode-check">✓</span>`;
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        this.setMapMode(mode.id);
+        this._closeAllModeMenus();
+      });
+      menu.appendChild(btn);
+      return btn;
+    });
+
+    trigger.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const willOpen = menu.classList.contains("hidden");
+      this._closeAllModeMenus();
+      if (willOpen) {
+        menu.classList.remove("hidden");
+        trigger.setAttribute("aria-expanded", "true");
+      }
+    });
+
+    container.appendChild(trigger);
+    container.appendChild(menu);
+
+    const record = { container, trigger, menu, optionButtons };
+    this.modeControls.push(record);
+    this._syncModeControls();
+
+    if (!this._boundOutsideClose) {
+      this._boundOutsideClose = true;
+      document.addEventListener("click", () => this._closeAllModeMenus());
+    }
+  }
+
+  _closeAllModeMenus() {
+    for (const ctrl of this.modeControls) {
+      ctrl.menu.classList.add("hidden");
+      ctrl.trigger.setAttribute("aria-expanded", "false");
+    }
+  }
+
+  _syncModeControls() {
+    const spec = TurMapAdapter._getModeSpec(this.mapMode);
+    for (const ctrl of this.modeControls) {
+      ctrl.trigger.textContent = `${spec.icon} ${spec.shortLabel}`;
+      for (const btn of ctrl.optionButtons) {
+        const active = btn.dataset.mode === spec.id;
+        btn.classList.toggle("active", active);
+        btn.setAttribute("aria-checked", active ? "true" : "false");
+      }
+    }
   }
 
   showPreview(center) {

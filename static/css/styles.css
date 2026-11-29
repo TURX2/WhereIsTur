@@ -56,6 +56,37 @@ html, body {
   pointer-events: none;
 }
 
+.map-container.map-mode-day {
+  background: #e5e8ed;
+}
+
+.map-container.map-mode-muted {
+  background: #e0e3e7;
+}
+
+.map-container.map-mode-muted .leaflet-tile-pane {
+  filter: saturate(0.14) brightness(0.95) contrast(0.88);
+  transition: filter 0.2s ease;
+}
+
+.map-container.map-mode-night {
+  background: #0b0d12;
+}
+
+.map-container.map-mode-night .leaflet-tile-pane {
+  filter: invert(1) hue-rotate(180deg) brightness(0.88) contrast(0.92) saturate(0.45);
+  transition: filter 0.2s ease;
+}
+
+.map-container.map-mode-satellite {
+  background: #0b0d12;
+}
+
+.map-container.map-mode-satellite .leaflet-tile-pane {
+  filter: none;
+  transition: filter 0.2s ease;
+}
+
 .hidden {
   display: none !important;
 }
@@ -246,6 +277,78 @@ html, body {
   font-weight: 600;
   cursor: pointer;
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+}
+
+.map-mode-control {
+  position: relative;
+}
+
+.map-mode-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.map-mode-menu {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  min-width: 152px;
+  padding: 6px;
+  border-radius: 16px;
+  background: rgba(15, 19, 28, 0.94);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: var(--shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  z-index: 16;
+}
+
+.map-mode-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  border: none;
+  border-radius: 11px;
+  padding: 9px 11px;
+  background: transparent;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: left;
+}
+
+.map-mode-option:hover,
+.map-mode-option:active {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.map-mode-opt-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.map-mode-check {
+  color: var(--accent);
+  font-weight: 700;
+  opacity: 0;
+}
+
+.map-mode-option.active {
+  background: rgba(10, 132, 255, 0.18);
+  color: #fff;
+}
+
+.map-mode-option.active .map-mode-check {
+  opacity: 1;
 }
 
 /* Live Marker Design:

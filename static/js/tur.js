@@ -42,6 +42,7 @@
   const toastContainer = document.getElementById("toast-container");
 
   const mapAdapter = new TurMapAdapter("tur-map");
+  mapAdapter.mountModeControl(document.getElementById("tur-map-mode"));
   let mapInitialized = false;
   let ws = null;
   let turSecret = new URLSearchParams(location.search).get("secret") || sessionStorage.getItem("tur_secret") || "";

@@ -14,6 +14,7 @@
   const recenterBtn = document.getElementById("recenter-btn");
 
   const mapAdapter = new TurMapAdapter("viewer-map");
+  mapAdapter.mountModeControl(document.getElementById("viewer-map-mode"));
   let mapInitialized = false;
   let mapInitPromise = null;
   let ws = null;
