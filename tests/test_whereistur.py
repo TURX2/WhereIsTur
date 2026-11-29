@@ -2,10 +2,12 @@
 
 import base64
 import unittest
+from urllib.parse import parse_qs, urlparse
 
 from aiohttp.test_utils import TestClient, TestServer
 
-from server.app import STATE_KEY, create_app
+from server.app import STATE_KEY, create_app, sync_spotify_now_playing
+from server.spotify import format_currently_playing
 from server.state import WhereIsTurState
 
 
@@ -362,6 +364,192 @@ class WhereIsTurTests(unittest.IsolatedAsyncioTestCase):
         cfg_json = await cfg_resp.json()
         self.assertTrue(cfg_json["ok"])
         self.assertTrue(cfg_json["deep_link"].startswith("owntracks:///config?inline="))
+
+    async def test_spotify_pkce_oauth_polling_and_viewer_delivery(self) -> None:
+        self.assertIsNone(format_currently_playing({"is_playing": False, "item": {"name": "X"}}))
+        self.assertEqual(
+            format_currently_playing(
+                {
+                    "is_playing": True,
+                    "item": {
+                        "name": "Blinding Lights",
+                        "artists": [{"name": "The Weeknd"}],
+                    },
+                }
+            ),
+            "Blinding Lights — The Weeknd",
+        )
+
+        class _FakeResponse:
+            def __init__(self, status: int, payload: dict) -> None:
+                self.status = status
+                self._payload = payload
+
+            async def json(self) -> dict:
+                return self._payload
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, exc_type, exc, tb) -> None:
+                return None
+
+        class _FakeSpotifyClient:
+            def __init__(self) -> None:
+                self.player_responses: list[_FakeResponse] = [
+                    _FakeResponse(
+                        200,
+                        {
+                            "is_playing": True,
+                            "item": {
+                                "name": "Nights",
+                                "artists": [{"name": "Frank Ocean"}],
+                            },
+                        },
+                    ),
+                    # Simulate 401 -> refresh_token -> retry success with new song
+                    _FakeResponse(401, {"error": {"status": 401}}),
+                    _FakeResponse(
+                        200,
+                        {
+                            "is_playing": True,
+                            "item": {
+                                "name": "Starboy",
+                                "artists": [{"name": "The Weeknd"}, {"name": "Daft Punk"}],
+                            },
+                        },
+                    ),
+                    # Paused / nothing playing
+                    _FakeResponse(204, {}),
+                ]
+
+            def post(self, url: str, data=None, timeout=None):
+                if data and data.get("grant_type") == "authorization_code":
+                    return _FakeResponse(
+                        200,
+                        {
+                            "access_token": "acc-1",
+                            "refresh_token": "ref-1",
+                            "expires_in": 3600,
+                        },
+                    )
+                if data and data.get("grant_type") == "refresh_token":
+                    return _FakeResponse(
+                        200,
+                        {
+                            "access_token": "acc-2",
+                            "refresh_token": "ref-2",
+                            "expires_in": 3600,
+                        },
+                    )
+                return _FakeResponse(400, {"error": "invalid_request"})
+
+            def get(self, url: str, headers=None, timeout=None):
+                return self.player_responses.pop(0)
+
+            async def close(self) -> None:
+                return None
+
+        fake_client = _FakeSpotifyClient()
+        spotify_app = create_app(
+            tur_secret=self.secret,
+            mapkit_token="",
+            use_network_geocoder=False,
+            http_client=fake_client,
+        )
+        spotify_client = TestClient(TestServer(spotify_app))
+        await spotify_client.start_server()
+        try:
+            # Requires Client ID when none configured
+            missing_cid = await spotify_client.post(
+                "/api/spotify/auth-url",
+                json={"secret": self.secret},
+            )
+            self.assertEqual(missing_cid.status, 400)
+
+            # Generates valid Spotify PKCE auth URL
+            auth_resp = await spotify_client.post(
+                "/api/spotify/auth-url",
+                json={"secret": self.secret, "client_id": "test-spotify-client"},
+            )
+            self.assertEqual(auth_resp.status, 200)
+            auth_data = await auth_resp.json()
+            self.assertTrue(auth_data["ok"])
+            parsed = urlparse(auth_data["auth_url"])
+            qs = parse_qs(parsed.query)
+            self.assertEqual(qs["client_id"][0], "test-spotify-client")
+            self.assertEqual(qs["code_challenge_method"][0], "S256")
+            self.assertEqual(qs["scope"][0], "user-read-currently-playing")
+            oauth_state = qs["state"][0]
+
+            # Turn tracking on and publish VA location before callback completes
+            await spotify_client.post(
+                "/api/tur/tracking",
+                json={"secret": self.secret, "enabled": True},
+            )
+            await spotify_client.post(
+                "/api/tur/location",
+                json={"secret": self.secret, "lat": 39.1157, "lng": -77.5636, "speed_mph": 35, "heading": 90},
+            )
+
+            async with spotify_client.ws_connect(f"/ws/tur?secret={self.secret}") as tur_ws:
+                init_sync = await tur_ws.receive_json()
+                self.assertFalse(init_sync["spotify_connected"])
+
+                cb_resp = await spotify_client.get(
+                    f"/api/spotify/callback?code=auth-code-123&state={oauth_state}"
+                )
+                self.assertEqual(cb_resp.status, 200)
+                cb_html = await cb_resp.text()
+                self.assertIn("Spotify connected!", cb_html)
+
+                # Should have received now_playing on Tur WS
+                msg = await tur_ws.receive_json()
+                while msg["type"] != "now_playing":
+                    msg = await tur_ws.receive_json()
+                self.assertEqual(msg["now_playing"], "Nights — Frank Ocean")
+
+                # Same-state viewer receives current now_playing inside initial tur_location and live updates
+                va_resp = await spotify_client.post(
+                    "/api/verify-viewer",
+                    json={"lat": 38.9586, "lng": -77.3570},
+                )
+                viewer_token = (await va_resp.json())["viewer_token"]
+                async with spotify_client.ws_connect(f"/ws/viewer?token={viewer_token}") as viewer_ws:
+                    initial_loc = await viewer_ws.receive_json()
+                    self.assertEqual(initial_loc["now_playing"], "Nights — Frank Ocean")
+
+                    # Trigger next poll -> hits 401, refreshes token, fetches new multi-artist track
+                    await sync_spotify_now_playing(spotify_app)
+                    track_update = await viewer_ws.receive_json()
+                    self.assertEqual(track_update["type"], "now_playing")
+                    self.assertEqual(track_update["now_playing"], "Starboy — The Weeknd, Daft Punk")
+
+                    # Trigger pause (204) -> clears track cleanly
+                    await sync_spotify_now_playing(spotify_app)
+                    pause_update = await viewer_ws.receive_json()
+                    self.assertEqual(pause_update["type"], "now_playing")
+                    self.assertIsNone(pause_update["now_playing"])
+
+                # Status shows updated refresh token after refresh_token rotation
+                status_resp = await spotify_client.post(
+                    "/api/spotify/status",
+                    json={"secret": self.secret},
+                )
+                status_json = await status_resp.json()
+                self.assertTrue(status_json["connected"])
+                self.assertEqual(status_json["refresh_token"], "ref-2")
+
+                # Disconnect clears credentials
+                disc_resp = await spotify_client.post(
+                    "/api/spotify/disconnect",
+                    json={"secret": self.secret},
+                )
+                disc_json = await disc_resp.json()
+                self.assertFalse(disc_json["connected"])
+                self.assertEqual(disc_json["refresh_token"], "")
+        finally:
+            await spotify_client.close()
 
 
 if __name__ == "__main__":

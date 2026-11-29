@@ -250,6 +250,7 @@ html, body {
 
 /* Live Marker Design:
    👁 8
+   🎵 Track — Artist
    47 mph
    ↑
    📍
@@ -258,6 +259,7 @@ html, body {
   display: flex;
   flex-direction: column;
   align-items: center;
+  width: max-content;
   transform: translate(-50%, -82%);
   pointer-events: none;
   user-select: none;
@@ -284,6 +286,17 @@ html, body {
   font-weight: 700;
   line-height: 1.2;
   letter-spacing: 0.01em;
+}
+
+.tur-marker-track {
+  font-size: 11px;
+  font-weight: 600;
+  color: #1ed760;
+  line-height: 1.25;
+  max-width: 190px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .tur-marker-speed {
@@ -400,7 +413,8 @@ html, body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  flex-wrap: wrap;
+  gap: 8px 10px;
   font-size: 13px;
   color: var(--text-muted);
 }
@@ -512,7 +526,55 @@ html, body {
 .meta-actions {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
+}
+
+.sim-btn.spotify-linked {
+  background: rgba(30, 215, 96, 0.16);
+  border-color: rgba(30, 215, 96, 0.55);
+  color: #b8f5cd;
+}
+
+.field-label {
+  display: block;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+  margin-bottom: 6px;
+}
+
+.input-row-inline {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.input-row-inline .url-copy-input {
+  flex: 1;
+  min-width: 0;
+  margin-bottom: 0;
+}
+
+.btn-compact {
+  width: auto;
+  padding: 10px 14px;
+  font-size: 13px;
+  flex-shrink: 0;
+}
+
+.spotify-preview {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(30, 215, 96, 0.14);
+  border: 1px solid rgba(30, 215, 96, 0.4);
+  color: #b8f5cd;
+  font-size: 13px;
+  font-weight: 600;
+  margin-bottom: 12px;
 }
 
 .modal-card-left {

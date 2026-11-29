@@ -13,6 +13,7 @@
   const btnOn = document.getElementById("btn-track-on");
   const btnOff = document.getElementById("btn-track-off");
   const btnSim = document.getElementById("btn-sim-drive");
+  const btnSpotifySetup = document.getElementById("btn-spotify-setup");
   const btnOwnTracksSetup = document.getElementById("btn-owntracks-setup");
   const ownTracksModal = document.getElementById("owntracks-modal");
   const ownTracksUrlInput = document.getElementById("owntracks-url-input");
@@ -20,6 +21,20 @@
   const ownTracksDownloadLink = document.getElementById("owntracks-download-link");
   const ownTracksCopyBtn = document.getElementById("owntracks-copy-btn");
   const ownTracksCloseBtn = document.getElementById("owntracks-close-btn");
+  const spotifyModal = document.getElementById("spotify-modal");
+  const spotifyModalDot = document.getElementById("spotify-modal-dot");
+  const spotifyModalBadge = document.getElementById("spotify-modal-badge");
+  const spotifyNowPlayingPreview = document.getElementById("spotify-now-playing-preview");
+  const spotifyRedirectInput = document.getElementById("spotify-redirect-input");
+  const spotifyCopyRedirectBtn = document.getElementById("spotify-copy-redirect-btn");
+  const spotifyClientIdInput = document.getElementById("spotify-client-id-input");
+  const spotifyRefreshWrap = document.getElementById("spotify-refresh-wrap");
+  const spotifyRefreshInput = document.getElementById("spotify-refresh-input");
+  const spotifyCopyRefreshBtn = document.getElementById("spotify-copy-refresh-btn");
+  const spotifyModalError = document.getElementById("spotify-modal-error");
+  const spotifyConnectBtn = document.getElementById("spotify-connect-btn");
+  const spotifyDisconnectBtn = document.getElementById("spotify-disconnect-btn");
+  const spotifyCloseBtn = document.getElementById("spotify-close-btn");
   const recenterBtn = document.getElementById("tur-recenter-btn");
 
   const notificationsList = document.getElementById("notifications-list");
@@ -34,6 +49,8 @@
   let geoWatchId = null;
   let simTimer = null;
   let currentViewerCount = 0;
+  let currentNowPlaying = null;
+  let spotifyConnected = false;
   let compassHeading = null;
   let compassListening = false;
   let latestGPS = null;
@@ -90,12 +107,20 @@
       const msg = JSON.parse(event.data);
       if (msg.type === "state_sync") {
         trackingEnabled = msg.tracking_enabled;
+        currentNowPlaying = msg.now_playing || null;
+        spotifyConnected = Boolean(msg.spotify_connected);
         updateTrackingUI();
+        updateSpotifyButtonUI();
         setViewerCount(msg.viewer_count);
+        mapAdapter.updateNowPlaying(currentNowPlaying);
         renderNotifications(msg.notifications || []);
         renderRegions(msg.recent_regions || []);
       } else if (msg.type === "viewer_count") {
         setViewerCount(msg.viewer_count);
+      } else if (msg.type === "now_playing") {
+        currentNowPlaying = msg.now_playing || null;
+        mapAdapter.updateNowPlaying(currentNowPlaying);
+        renderSpotifyPreview(currentNowPlaying);
       } else if (msg.type === "viewer_joined") {
         setViewerCount(msg.viewer_count);
         showToast(`🔔 Viewer joined from ${msg.region}`);
@@ -142,6 +167,7 @@
       latestGPS = null;
       speedAnchorFix = null;
       smoothedSpeedMph = 0;
+      currentNowPlaying = null;
       mapAdapter.clearMarker();
     }
   }
@@ -166,6 +192,7 @@
       speed_mph,
       heading,
       viewer_count: currentViewerCount,
+      now_playing: currentNowPlaying,
     });
     if (ws && ws.readyState === WebSocket.OPEN) {
       ws.send(
@@ -389,6 +416,135 @@
     }
   }
 
+  async function copyInputText(inputEl, label) {
+    try {
+      await navigator.clipboard.writeText(inputEl.value);
+    } catch {
+      inputEl.select();
+      document.execCommand("copy");
+    }
+    showToast(`📋 ${label} copied`);
+  }
+
+  function updateSpotifyButtonUI() {
+    if (!btnSpotifySetup) return;
+    btnSpotifySetup.classList.toggle("spotify-linked", spotifyConnected);
+    btnSpotifySetup.textContent = spotifyConnected ? "Spotify ✓" : "Spotify";
+  }
+
+  function renderSpotifyPreview(track) {
+    if (!spotifyNowPlayingPreview) return;
+    if (track) {
+      spotifyNowPlayingPreview.textContent = `🎵 Playing: ${track}`;
+      spotifyNowPlayingPreview.classList.remove("hidden");
+    } else {
+      spotifyNowPlayingPreview.textContent = "";
+      spotifyNowPlayingPreview.classList.add("hidden");
+    }
+  }
+
+  function applySpotifyStatus(data) {
+    spotifyConnected = Boolean(data.connected);
+    currentNowPlaying = data.now_playing || null;
+    updateSpotifyButtonUI();
+    mapAdapter.updateNowPlaying(currentNowPlaying);
+    renderSpotifyPreview(currentNowPlaying);
+
+    if (spotifyModalDot) {
+      spotifyModalDot.classList.toggle("live", spotifyConnected);
+      spotifyModalDot.classList.toggle("offline", !spotifyConnected);
+    }
+    if (spotifyModalBadge) {
+      spotifyModalBadge.textContent = spotifyConnected ? "Spotify Connected" : "Spotify Not Connected";
+    }
+    if (spotifyRedirectInput && data.redirect_uri) {
+      spotifyRedirectInput.value = data.redirect_uri;
+    }
+    if (spotifyClientIdInput && data.client_id && !spotifyClientIdInput.value) {
+      spotifyClientIdInput.value = data.client_id;
+    }
+    if (spotifyRefreshWrap && spotifyRefreshInput) {
+      if (data.refresh_token) {
+        spotifyRefreshInput.value = data.refresh_token;
+        spotifyRefreshWrap.classList.remove("hidden");
+      } else {
+        spotifyRefreshInput.value = "";
+        spotifyRefreshWrap.classList.add("hidden");
+      }
+    }
+    if (spotifyDisconnectBtn) {
+      spotifyDisconnectBtn.classList.toggle("hidden", !spotifyConnected);
+    }
+    if (spotifyConnectBtn) {
+      spotifyConnectBtn.textContent = spotifyConnected ? "Reconnect Spotify" : "Connect Spotify";
+    }
+    if (spotifyModalError) {
+      spotifyModalError.textContent = data.last_error || "";
+    }
+  }
+
+  async function openSpotifySetup() {
+    if (spotifyModalError) spotifyModalError.textContent = "";
+    try {
+      const res = await fetch("/api/spotify/status", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ secret: turSecret }),
+      });
+      const data = await res.json();
+      if (res.ok && data.ok) {
+        applySpotifyStatus(data);
+      }
+    } catch {
+      if (spotifyModalError) spotifyModalError.textContent = "Unable to check Spotify status.";
+    }
+    spotifyModal.classList.remove("hidden");
+  }
+
+  async function startSpotifyConnect() {
+    if (!spotifyConnectBtn) return;
+    if (spotifyModalError) spotifyModalError.textContent = "";
+    const clientId = spotifyClientIdInput ? spotifyClientIdInput.value.trim() : "";
+    spotifyConnectBtn.disabled = true;
+    try {
+      const res = await fetch("/api/spotify/auth-url", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ secret: turSecret, client_id: clientId }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        if (spotifyModalError) {
+          spotifyModalError.textContent = data.error || "Enter your Spotify App Client ID first.";
+        }
+        return;
+      }
+      location.href = data.auth_url;
+    } catch {
+      if (spotifyModalError) spotifyModalError.textContent = "Failed to start Spotify authorization.";
+    } finally {
+      spotifyConnectBtn.disabled = false;
+    }
+  }
+
+  async function disconnectSpotify() {
+    if (spotifyModalError) spotifyModalError.textContent = "";
+    try {
+      const res = await fetch("/api/spotify/disconnect", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ secret: turSecret }),
+      });
+      const data = await res.json();
+      if (res.ok && data.ok) {
+        applySpotifyStatus(data);
+        showToast("Spotify disconnected");
+      }
+    } catch {
+      if (spotifyModalError) spotifyModalError.textContent = "Failed to disconnect Spotify.";
+    }
+  }
+
   async function openOwnTracksSetup() {
     try {
       const res = await fetch(`/api/owntracks/config?secret=${encodeURIComponent(turSecret)}`);
@@ -417,19 +573,25 @@
   btnSim.addEventListener("click", toggleSimulator);
   recenterBtn.addEventListener("click", () => mapAdapter.recenter());
 
+  if (btnSpotifySetup) {
+    btnSpotifySetup.addEventListener("click", openSpotifySetup);
+    spotifyCloseBtn.addEventListener("click", () => spotifyModal.classList.add("hidden"));
+    spotifyConnectBtn.addEventListener("click", startSpotifyConnect);
+    spotifyDisconnectBtn.addEventListener("click", disconnectSpotify);
+    spotifyCopyRedirectBtn.addEventListener("click", () =>
+      copyInputText(spotifyRedirectInput, "Redirect URI")
+    );
+    spotifyCopyRefreshBtn.addEventListener("click", () =>
+      copyInputText(spotifyRefreshInput, "Refresh Token")
+    );
+  }
+
   if (btnOwnTracksSetup) {
     btnOwnTracksSetup.addEventListener("click", openOwnTracksSetup);
     ownTracksCloseBtn.addEventListener("click", () => ownTracksModal.classList.add("hidden"));
-    ownTracksCopyBtn.addEventListener("click", async () => {
-      try {
-        await navigator.clipboard.writeText(ownTracksUrlInput.value);
-        showToast("📋 Webhook URL copied");
-      } catch {
-        ownTracksUrlInput.select();
-        document.execCommand("copy");
-        showToast("📋 Webhook URL copied");
-      }
-    });
+    ownTracksCopyBtn.addEventListener("click", () =>
+      copyInputText(ownTracksUrlInput, "Webhook URL")
+    );
   }
 
   if (turSecret) {

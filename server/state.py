@@ -25,7 +25,11 @@ class TurLocation:
     state_code: str
     updated_at: float
 
-    def to_viewer_payload(self, viewer_count: int) -> dict[str, Any]:
+    def to_viewer_payload(
+        self,
+        viewer_count: int,
+        now_playing: Optional[str] = None,
+    ) -> dict[str, Any]:
         return {
             "type": "tur_location",
             "lat": self.lat,
@@ -33,6 +37,7 @@ class TurLocation:
             "speed_mph": self.speed_mph,
             "heading": self.heading,
             "viewer_count": viewer_count,
+            "now_playing": now_playing,
             "updated_at": self.updated_at,
         }
 
@@ -66,6 +71,8 @@ class WhereIsTurState:
         self.last_source: Optional[str] = None
         self.update_count: int = 0
         self.last_network_geocode_at: float = 0.0
+        self.now_playing: Optional[str] = None
+        self.spotify_connected: bool = False
         self.tur_sockets: set[web.WebSocketResponse] = set()
         self.active_viewers: dict[str, ViewerSession] = {}
         self.pending_tokens: dict[str, PendingViewerToken] = {}
@@ -116,6 +123,8 @@ class WhereIsTurState:
             "last_speed_mph": loc.speed_mph if loc else None,
             "last_heading": round(loc.heading, 1) if loc else None,
             "last_update_age_s": round(time.time() - loc.updated_at, 1) if loc else None,
+            "now_playing": self.now_playing,
+            "spotify_connected": self.spotify_connected,
         }
 
     async def set_tracking(self, enabled: bool) -> None:
@@ -129,11 +138,26 @@ class WhereIsTurState:
             self.last_source = None
             self.update_count = 0
             self.last_network_geocode_at = 0.0
+            self.now_playing = None
             self.pending_tokens.clear()
             await self._disconnect_all_viewers(
                 payload={"type": "tracking_off", "message": "Tur is currently offline."}
             )
         await self._broadcast_to_tur(self.tur_dashboard_snapshot())
+
+    async def set_now_playing(self, now_playing: Optional[str]) -> None:
+        normalized = (
+            now_playing.strip()
+            if isinstance(now_playing, str) and now_playing.strip()
+            else None
+        )
+        if normalized == self.now_playing:
+            return
+        self.now_playing = normalized
+        payload = {"type": "now_playing", "now_playing": self.now_playing}
+        await self._broadcast_to_tur(payload)
+        for viewer in list(self.active_viewers.values()):
+            await self._safe_send(viewer.ws, payload)
 
     async def update_tur_location(
         self,
@@ -224,7 +248,10 @@ class WhereIsTurState:
         del self.notifications[self.MAX_NOTIFICATIONS :]
 
         # Send initial live location to this new viewer.
-        await self._safe_send(ws, self.tur_location.to_viewer_payload(self.viewer_count))
+        await self._safe_send(
+            ws,
+            self.tur_location.to_viewer_payload(self.viewer_count, self.now_playing),
+        )
 
         # Notify Tur and update viewer count for all other viewers.
         await self._broadcast_to_tur(notification)
@@ -239,7 +266,7 @@ class WhereIsTurState:
     async def _broadcast_tur_location(self) -> None:
         if self.tur_location is None:
             return
-        payload = self.tur_location.to_viewer_payload(self.viewer_count)
+        payload = self.tur_location.to_viewer_payload(self.viewer_count, self.now_playing)
         for viewer in list(self.active_viewers.values()):
             await self._safe_send(viewer.ws, payload)
 

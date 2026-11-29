@@ -184,6 +184,8 @@
         mapAdapter.updatePosition(msg);
       } else if (msg.type === "viewer_count") {
         mapAdapter.updateViewerCount(msg.viewer_count);
+      } else if (msg.type === "now_playing") {
+        mapAdapter.updateNowPlaying(msg.now_playing);
       } else if (msg.type === "tracking_off") {
         disconnectSocket();
         mapAdapter.clearMarker();

@@ -13,8 +13,10 @@ class TurMapAdapter {
     this.followMode = true;
     this.markerEl = null;
     this.viewerCountEl = null;
+    this.trackEl = null;
     this.speedEl = null;
     this.arrowEl = null;
+    this.currentNowPlaying = null;
     this.renderedLat = null;
     this.renderedLng = null;
     this.targetLat = null;
@@ -55,11 +57,15 @@ class TurMapAdapter {
     viewers.className = "tur-marker-viewers";
     viewers.textContent = "👁 0";
 
+    const track = document.createElement("div");
+    track.className = "tur-marker-track hidden";
+
     const speed = document.createElement("div");
     speed.className = "tur-marker-speed";
     speed.textContent = "0 mph";
 
     badge.appendChild(viewers);
+    badge.appendChild(track);
     badge.appendChild(speed);
 
     const arrowWrap = document.createElement("div");
@@ -76,15 +82,26 @@ class TurMapAdapter {
 
     this.markerEl = root;
     this.viewerCountEl = viewers;
+    this.trackEl = track;
     this.speedEl = speed;
     this.arrowEl = arrowWrap.querySelector(".tur-marker-arrow");
     return root;
   }
 
-  _updateMarkerDOM({ speed_mph, heading, viewer_count }) {
+  _updateMarkerDOM({ speed_mph, heading, viewer_count, now_playing }) {
     if (!this.markerEl) return;
     if (typeof viewer_count === "number") {
       this.viewerCountEl.textContent = `👁 ${viewer_count}`;
+    }
+    if (now_playing !== undefined && this.trackEl) {
+      const label = typeof now_playing === "string" ? now_playing.trim() : "";
+      if (label) {
+        this.trackEl.textContent = `🎵 ${label}`;
+        this.trackEl.classList.remove("hidden");
+      } else {
+        this.trackEl.textContent = "";
+        this.trackEl.classList.add("hidden");
+      }
     }
     if (typeof speed_mph === "number") {
       this.speedEl.textContent = `${Math.max(0, speed_mph).toFixed(1)} mph`;
@@ -159,8 +176,12 @@ class TurMapAdapter {
     }
   }
 
-  updatePosition({ lat, lng, speed_mph = 0, heading = 0, viewer_count = 0 }) {
-    this.lastPosition = { lat, lng, speed_mph, heading, viewer_count };
+  updatePosition({ lat, lng, speed_mph = 0, heading = 0, viewer_count = 0, now_playing }) {
+    if (now_playing !== undefined) {
+      this.currentNowPlaying = now_playing || null;
+    }
+    const effectiveTrack = this.currentNowPlaying;
+    this.lastPosition = { lat, lng, speed_mph, heading, viewer_count, now_playing: effectiveTrack };
 
     if (!this.map) return;
 
@@ -168,7 +189,7 @@ class TurMapAdapter {
       const coord = new mapkit.Coordinate(lat, lng);
       if (!this.marker) {
         const el = this._buildMarkerElement();
-        this._updateMarkerDOM({ speed_mph, heading, viewer_count });
+        this._updateMarkerDOM({ speed_mph, heading, viewer_count, now_playing: effectiveTrack });
         this.marker = new mapkit.Annotation(coord, () => el, {
           anchorOffset: new DOMPoint(0, -10),
         });
@@ -177,7 +198,7 @@ class TurMapAdapter {
         this.map.region = new mapkit.CoordinateRegion(coord, span);
       } else {
         this.marker.coordinate = coord;
-        this._updateMarkerDOM({ speed_mph, heading, viewer_count });
+        this._updateMarkerDOM({ speed_mph, heading, viewer_count, now_playing: effectiveTrack });
         if (this.followMode) {
           this.map.setCenterAnimated(coord, true);
         }
@@ -188,7 +209,7 @@ class TurMapAdapter {
         const el = this._buildMarkerElement();
         this.renderedLat = lat;
         this.renderedLng = lng;
-        this._updateMarkerDOM({ speed_mph, heading, viewer_count });
+        this._updateMarkerDOM({ speed_mph, heading, viewer_count, now_playing: effectiveTrack });
         const icon = L.divIcon({
           className: "",
           html: el,
@@ -198,7 +219,7 @@ class TurMapAdapter {
         this.marker = L.marker([lat, lng], { icon }).addTo(this.map);
         this.map.setView([lat, lng], 15, { animate: false });
       } else {
-        this._updateMarkerDOM({ speed_mph, heading, viewer_count });
+        this._updateMarkerDOM({ speed_mph, heading, viewer_count, now_playing: effectiveTrack });
         this._glideMarkerTo(lat, lng);
       }
     }
@@ -285,6 +306,14 @@ class TurMapAdapter {
     this._updateMarkerDOM({ viewer_count });
   }
 
+  updateNowPlaying(nowPlaying) {
+    this.currentNowPlaying = nowPlaying || null;
+    if (this.lastPosition) {
+      this.lastPosition.now_playing = this.currentNowPlaying;
+    }
+    this._updateMarkerDOM({ now_playing: this.currentNowPlaying });
+  }
+
   recenter() {
     this.followMode = true;
     if (!this.lastPosition || !this.map) return;
@@ -315,6 +344,11 @@ class TurMapAdapter {
     }
     this.marker = null;
     this.markerEl = null;
+    this.viewerCountEl = null;
+    this.trackEl = null;
+    this.speedEl = null;
+    this.arrowEl = null;
+    this.currentNowPlaying = null;
     this.lastPosition = null;
   }
 

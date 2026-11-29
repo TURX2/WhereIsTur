@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>WhereIsTur — Broadcaster</title>
-  <link rel="stylesheet" href="/static/css/styles.css?v=11" />
+  <link rel="stylesheet" href="/static/css/styles.css?v=12" />
 </head>
 <body>
   <div class="app-shell">
@@ -60,6 +60,7 @@
       <div class="tur-meta-row">
         <span id="tur-status-text">Location sharing disabled</span>
         <div class="meta-actions">
+          <button id="btn-spotify-setup" class="sim-btn" type="button">Spotify</button>
           <button id="btn-owntracks-setup" class="sim-btn" type="button">iPhone Background</button>
           <button id="btn-sim-drive" class="sim-btn" type="button">Demo Drive (VA)</button>
         </div>
@@ -105,9 +106,51 @@
         </div>
       </div>
     </div>
+    <!-- Spotify Connection Modal -->
+    <div id="spotify-modal" class="overlay-screen hidden">
+      <div class="card modal-card-left">
+        <div class="brand-pill">
+          <span id="spotify-modal-dot" class="status-dot offline"></span>
+          <span id="spotify-modal-badge">Spotify Not Connected</span>
+        </div>
+        <h1>Spotify Now Playing</h1>
+        <p class="modal-copy">
+          Lists your currently playing Spotify track directly below the eyeball while tracking is ON.
+        </p>
+        <div id="spotify-now-playing-preview" class="spotify-preview hidden"></div>
+        <ol class="setup-steps">
+          <li>Create a free app at <strong>developer.spotify.com/dashboard</strong> and add this exact <strong>Redirect URI</strong>:</li>
+        </ol>
+        <div class="input-row-inline">
+          <input id="spotify-redirect-input" class="input-field url-copy-input" type="text" readonly />
+          <button id="spotify-copy-redirect-btn" class="btn btn-secondary btn-compact" type="button">Copy</button>
+        </div>
+        <label class="field-label" for="spotify-client-id-input">Spotify Client ID</label>
+        <input
+          id="spotify-client-id-input"
+          class="input-field url-copy-input"
+          type="text"
+          placeholder="Paste Spotify App Client ID"
+          autocomplete="off"
+        />
+        <div id="spotify-refresh-wrap" class="hidden">
+          <label class="field-label" for="spotify-refresh-input">Optional Render Persistence (SPOTIFY_REFRESH_TOKEN)</label>
+          <div class="input-row-inline">
+            <input id="spotify-refresh-input" class="input-field url-copy-input" type="text" readonly />
+            <button id="spotify-copy-refresh-btn" class="btn btn-secondary btn-compact" type="button">Copy</button>
+          </div>
+        </div>
+        <div id="spotify-modal-error" class="error-text"></div>
+        <div class="modal-btn-stack">
+          <button id="spotify-connect-btn" class="btn btn-primary" type="button">Connect Spotify</button>
+          <button id="spotify-disconnect-btn" class="btn btn-secondary hidden" type="button">Disconnect Spotify</button>
+          <button id="spotify-close-btn" class="btn btn-secondary" type="button">Done</button>
+        </div>
+      </div>
+    </div>
   </div>
 
-  <script src="/static/js/map-adapter.js?v=11"></script>
-  <script src="/static/js/tur.js?v=11"></script>
+  <script src="/static/js/map-adapter.js?v=12"></script>
+  <script src="/static/js/tur.js?v=12"></script>
 </body>
 </html>

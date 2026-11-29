@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
+import html
 import json
 import math
 import secrets
@@ -14,6 +16,7 @@ from aiohttp import web
 
 from . import config
 from .geocoder import _haversine_km, reverse_geocode
+from .spotify import DEFAULT_POLL_INTERVAL_SECONDS, SpotifyTracker
 from .state import WhereIsTurState
 
 STATE_KEY = web.AppKey("state", WhereIsTurState)
@@ -21,26 +24,60 @@ TUR_SECRET_KEY = web.AppKey("tur_secret", str)
 MAPKIT_TOKEN_KEY = web.AppKey("mapkit_token", str)
 USE_NETWORK_GEOCODER_KEY = web.AppKey("use_network_geocoder", bool)
 HTTP_CLIENT_KEY = web.AppKey("http_client", aiohttp.ClientSession)
+SPOTIFY_KEY = web.AppKey("spotify", SpotifyTracker)
+SPOTIFY_WAKEUP_KEY = web.AppKey("spotify_wakeup", asyncio.Event)
+SPOTIFY_POLL_INTERVAL_KEY = web.AppKey("spotify_poll_interval", float)
 
 
 def create_app(
     tur_secret: str = config.TUR_SECRET,
     mapkit_token: str = config.APPLE_MAPKIT_TOKEN,
     use_network_geocoder: bool = True,
+    spotify_client_id: str = config.SPOTIFY_CLIENT_ID,
+    spotify_client_secret: str = config.SPOTIFY_CLIENT_SECRET,
+    spotify_refresh_token: str = config.SPOTIFY_REFRESH_TOKEN,
+    spotify_poll_interval: float = DEFAULT_POLL_INTERVAL_SECONDS,
+    http_client: Optional[Any] = None,
 ) -> web.Application:
     app = web.Application()
     state = WhereIsTurState()
+    spotify = SpotifyTracker(
+        client_id=spotify_client_id,
+        client_secret=spotify_client_secret,
+        refresh_token=spotify_refresh_token,
+    )
+    state.spotify_connected = spotify.connected
+
     app[STATE_KEY] = state
     app[TUR_SECRET_KEY] = tur_secret
     app[MAPKIT_TOKEN_KEY] = mapkit_token
     app[USE_NETWORK_GEOCODER_KEY] = use_network_geocoder
+    app[SPOTIFY_KEY] = spotify
+    app[SPOTIFY_WAKEUP_KEY] = asyncio.Event()
+    app[SPOTIFY_POLL_INTERVAL_KEY] = spotify_poll_interval
+    if http_client is not None:
+        app[HTTP_CLIENT_KEY] = http_client
+
+    spotify_task: Optional[asyncio.Task[None]] = None
 
     async def on_startup(application: web.Application) -> None:
-        application[HTTP_CLIENT_KEY] = aiohttp.ClientSession()
+        nonlocal spotify_task
+        if HTTP_CLIENT_KEY not in application:
+            application[HTTP_CLIENT_KEY] = aiohttp.ClientSession()
+        spotify_task = asyncio.create_task(_spotify_poll_loop(application))
 
     async def on_cleanup(application: web.Application) -> None:
-        client = application[HTTP_CLIENT_KEY]
-        await client.close()
+        nonlocal spotify_task
+        if spotify_task is not None:
+            spotify_task.cancel()
+            try:
+                await spotify_task
+            except asyncio.CancelledError:
+                pass
+            spotify_task = None
+        client = application.get(HTTP_CLIENT_KEY)
+        if client is not None:
+            await client.close()
 
     app.on_startup.append(on_startup)
     app.on_cleanup.append(on_cleanup)
@@ -59,6 +96,10 @@ def create_app(
     app.router.add_post("/api/owntracks", handle_owntracks)
     app.router.add_get("/api/owntracks/config", handle_owntracks_config)
     app.router.add_get("/api/owntracks/config.otrc", handle_owntracks_otrc)
+    app.router.add_post("/api/spotify/status", handle_spotify_status)
+    app.router.add_post("/api/spotify/auth-url", handle_spotify_auth_url)
+    app.router.add_get("/api/spotify/callback", handle_spotify_callback)
+    app.router.add_post("/api/spotify/disconnect", handle_spotify_disconnect)
     app.router.add_post("/api/verify-viewer", handle_verify_viewer)
 
     # WebSocket routes
@@ -228,6 +269,8 @@ async def handle_tur_tracking(request: web.Request) -> web.Response:
     state = request.app[STATE_KEY]
     enabled = bool(body.get("enabled", False))
     await state.set_tracking(enabled)
+    if enabled:
+        request.app[SPOTIFY_WAKEUP_KEY].set()
     return web.json_response({"ok": True, "tracking_enabled": state.tracking_enabled})
 
 
@@ -338,6 +381,7 @@ async def handle_owntracks(request: web.Request) -> web.Response:
         ):
             return web.json_response([])
         await state.set_tracking(True)
+        request.app[SPOTIFY_WAKEUP_KEY].set()
 
     try:
         lat = float(body["lat"])
@@ -408,6 +452,201 @@ async def handle_owntracks_otrc(request: web.Request) -> web.Response:
         text=json.dumps(payload["otrc"], indent=2),
         content_type="application/json",
         headers={"Content-Disposition": 'attachment; filename="whereistur.otrc"'},
+    )
+
+
+def _spotify_redirect_uri(request: web.Request) -> str:
+    proto = request.headers.get("X-Forwarded-Proto", request.scheme).split(",")[0].strip()
+    host = request.host
+    if proto == "http" and host.startswith("localhost"):
+        host = "127.0.0.1" + host[len("localhost"):]
+    return f"{proto}://{host}/api/spotify/callback"
+
+
+async def sync_spotify_now_playing(application: web.Application) -> Optional[str]:
+    """Fetch Spotify's currently playing track and broadcast changes when tracking is live."""
+    state = application[STATE_KEY]
+    spotify = application[SPOTIFY_KEY]
+    client = application.get(HTTP_CLIENT_KEY)
+    state.spotify_connected = spotify.connected
+
+    if not state.tracking_enabled or not spotify.connected or client is None:
+        if not spotify.connected and state.now_playing is not None:
+            await state.set_now_playing(None)
+        return state.now_playing
+
+    authoritative, track = await spotify.fetch_currently_playing(client)
+    state.spotify_connected = spotify.connected
+    if authoritative:
+        await state.set_now_playing(track)
+    return state.now_playing
+
+
+async def _spotify_poll_loop(application: web.Application) -> None:
+    wakeup = application[SPOTIFY_WAKEUP_KEY]
+    interval = application[SPOTIFY_POLL_INTERVAL_KEY]
+    while True:
+        try:
+            await asyncio.wait_for(wakeup.wait(), timeout=interval)
+            wakeup.clear()
+        except asyncio.TimeoutError:
+            pass
+        try:
+            await sync_spotify_now_playing(application)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            pass
+
+
+def _spotify_callback_html(success: bool, title: str, message: str) -> str:
+    dot_class = "live" if success else "offline"
+    badge_text = "Spotify Connected" if success else "Spotify Error"
+    redirect_script = (
+        '<script>setTimeout(() => { location.replace("/tur"); }, 900);</script>'
+        if success
+        else ""
+    )
+    return f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>{html.escape(title)} — WhereIsTur</title>
+  <link rel="stylesheet" href="/static/css/styles.css?v=12" />
+</head>
+<body>
+  <div class="overlay-screen">
+    <div class="card">
+      <div class="brand-pill">
+        <span class="status-dot {dot_class}"></span>
+        <span>{html.escape(badge_text)}</span>
+      </div>
+      <h1>{html.escape(title)}</h1>
+      <p>{html.escape(message)}</p>
+      <a class="btn btn-primary" href="/tur" style="display:block;text-decoration:none;text-align:center;">Return to Dashboard</a>
+    </div>
+  </div>
+  {redirect_script}
+</body>
+</html>"""
+
+
+async def handle_spotify_status(request: web.Request) -> web.Response:
+    """Return authenticated Spotify connection status, redirect URI, and refresh token."""
+    _, err = await _parse_tur_json_with_auth(request)
+    if err is not None:
+        return err
+
+    state = request.app[STATE_KEY]
+    spotify = request.app[SPOTIFY_KEY]
+    state.spotify_connected = spotify.connected
+    return web.json_response(
+        {
+            "ok": True,
+            **spotify.status_snapshot(state.now_playing),
+            "refresh_token": spotify.refresh_token,
+            "redirect_uri": _spotify_redirect_uri(request),
+        }
+    )
+
+
+async def handle_spotify_auth_url(request: web.Request) -> web.Response:
+    """Generate a Spotify OAuth PKCE authorization URL for Tur."""
+    body, err = await _parse_tur_json_with_auth(request)
+    if err is not None:
+        return err
+    assert body is not None
+
+    spotify = request.app[SPOTIFY_KEY]
+    redirect_uri = _spotify_redirect_uri(request)
+    client_id = str(body.get("client_id") or "").strip()
+    try:
+        auth_url = spotify.create_auth_url(redirect_uri, client_id=client_id or None)
+    except ValueError as exc:
+        return web.json_response({"ok": False, "error": str(exc)}, status=400)
+
+    return web.json_response(
+        {
+            "ok": True,
+            "auth_url": auth_url,
+            "redirect_uri": redirect_uri,
+        }
+    )
+
+
+async def handle_spotify_callback(request: web.Request) -> web.Response:
+    """Handle Spotify's OAuth redirect and exchange the code for tokens."""
+    if err_code := request.query.get("error"):
+        return web.Response(
+            text=_spotify_callback_html(
+                False,
+                "Spotify canceled",
+                f"Spotify returned: {err_code}",
+            ),
+            content_type="text/html",
+            status=400,
+        )
+
+    code = request.query.get("code", "")
+    oauth_state = request.query.get("state", "")
+    if not code or not oauth_state:
+        return web.Response(
+            text=_spotify_callback_html(
+                False,
+                "Missing authorization code",
+                "Spotify did not provide an authorization code. Please retry from /tur.",
+            ),
+            content_type="text/html",
+            status=400,
+        )
+
+    spotify = request.app[SPOTIFY_KEY]
+    state = request.app[STATE_KEY]
+    try:
+        await spotify.exchange_code(code, oauth_state, request.app[HTTP_CLIENT_KEY])
+    except Exception as exc:
+        return web.Response(
+            text=_spotify_callback_html(False, "Spotify link failed", str(exc)),
+            content_type="text/html",
+            status=400,
+        )
+
+    state.spotify_connected = spotify.connected
+    if state.tracking_enabled:
+        await sync_spotify_now_playing(request.app)
+    await state._broadcast_to_tur(state.tur_dashboard_snapshot())
+
+    return web.Response(
+        text=_spotify_callback_html(
+            True,
+            "Spotify connected!",
+            "Your currently playing track will appear below the eyeball whenever tracking is ON.",
+        ),
+        content_type="text/html",
+    )
+
+
+async def handle_spotify_disconnect(request: web.Request) -> web.Response:
+    """Disconnect Spotify tokens and clear any live track label."""
+    _, err = await _parse_tur_json_with_auth(request)
+    if err is not None:
+        return err
+
+    spotify = request.app[SPOTIFY_KEY]
+    state = request.app[STATE_KEY]
+    spotify.disconnect()
+    state.spotify_connected = False
+    await state.set_now_playing(None)
+    await state._broadcast_to_tur(state.tur_dashboard_snapshot())
+
+    return web.json_response(
+        {
+            "ok": True,
+            **spotify.status_snapshot(state.now_playing),
+            "refresh_token": "",
+            "redirect_uri": _spotify_redirect_uri(request),
+        }
     )
 
 
@@ -502,6 +741,8 @@ async def handle_ws_tur(request: web.Request) -> web.WebSocketResponse:
                 if msg_type == "set_tracking":
                     enabled = bool(data.get("enabled", False))
                     await state.set_tracking(enabled)
+                    if enabled:
+                        request.app[SPOTIFY_WAKEUP_KEY].set()
                 elif msg_type == "location_update" and state.tracking_enabled:
                     ack = await _apply_tur_location_update(request, state, data)
                     if ack is not None:
